@@ -1,41 +1,110 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
 
 const words = [
   { word: "kat", difficulty: "makkelijk" },
-  { word: "boom", difficulty: "makkelijk" },
-  { word: "fiets", difficulty: "makkelijk" },
   { word: "appel", difficulty: "makkelijk" },
-  { word: "school", difficulty: "makkelijk" },
-
-  { word: "venster", difficulty: "gemiddeld" },
   { word: "bibliotheek", difficulty: "gemiddeld" },
-  { word: "computer", difficulty: "gemiddeld" },
-  { word: "vakantie", difficulty: "gemiddeld" },
-
-  { word: "xylophone", difficulty: "moeilijk" },
-  { word: "encyclopedie", difficulty: "moeilijk" },
   { word: "quarantaine", difficulty: "moeilijk" },
-  { word: "rhythmisch", difficulty: "moeilijk" },
 ];
 
+async function isAllowedUser(email: string) {
+  const normalizedEmail = email.trim().toLowerCase();
+
+  const { data, error } = await supabase
+    .from("allowed_users")
+    .select("email")
+    .eq("email", normalizedEmail)
+    .maybeSingle();
+
+  return !!data && !error;
+}
+
 export default function Home() {
+  const [email, setEmail] = useState("");
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [isAllowed, setIsAllowed] = useState(false);
+  const [isCheckingAccess, setIsCheckingAccess] = useState(true);
+  const [message, setMessage] = useState("");
   const [difficulty, setDifficulty] = useState("makkelijk");
-  const [length, setLength] = useState("alle");
   const [chosenWord, setChosenWord] = useState("");
 
-  function getRandomWord() {
-    let filteredWords = words.filter((item) => item.difficulty === difficulty);
+  useEffect(() => {
+    async function checkCurrentUser() {
+      const { data } = await supabase.auth.getUser();
+      const currentEmail = data.user?.email ?? null;
 
-    if (length !== "alle") {
-      filteredWords = filteredWords.filter(
-        (item) => item.word.length === Number(length)
-      );
+      setUserEmail(currentEmail);
+
+      if (currentEmail) {
+        const allowed = await isAllowedUser(currentEmail);
+        setIsAllowed(allowed);
+      } else {
+        setIsAllowed(false);
+      }
+
+      setIsCheckingAccess(false);
     }
 
+    checkCurrentUser();
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      async (_event, session) => {
+        const currentEmail = session?.user.email ?? null;
+
+        setUserEmail(currentEmail);
+
+        if (currentEmail) {
+          const allowed = await isAllowedUser(currentEmail);
+          setIsAllowed(allowed);
+        } else {
+          setIsAllowed(false);
+        }
+
+        setIsCheckingAccess(false);
+      }
+    );
+
+    return () => {
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  async function login() {
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (!normalizedEmail) {
+      setMessage("Vul eerst je e-mailadres in.");
+      return;
+    }
+
+    const { error } = await supabase.auth.signInWithOtp({
+      email: normalizedEmail,
+      options: {
+        emailRedirectTo: window.location.origin,
+      },
+    });
+
+    if (error) {
+      setMessage(error.message);
+    } else {
+      setMessage("Check je e-mail voor de login-link.");
+    }
+  }
+
+  async function logout() {
+    await supabase.auth.signOut();
+    setUserEmail(null);
+    setIsAllowed(false);
+  }
+
+  function getRandomWord() {
+    const filteredWords = words.filter((item) => item.difficulty === difficulty);
+
     if (filteredWords.length === 0) {
-      setChosenWord("Geen woord gevonden met deze keuze.");
+      setChosenWord("Geen woord gevonden.");
       return;
     }
 
@@ -43,41 +112,64 @@ export default function Home() {
     setChosenWord(filteredWords[randomIndex].word);
   }
 
+  if (isCheckingAccess) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-gray-100 p-6">
+        <p>Toegang controleren...</p>
+      </main>
+    );
+  }
+
+  if (!userEmail || !isAllowed) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-gray-100 p-6">
+        <div className="bg-white p-8 rounded-2xl shadow-md max-w-md w-full">
+          <h1 className="text-3xl font-bold mb-6 text-center">Login</h1>
+
+          <input
+            className="w-full border p-3 rounded mb-4"
+            type="email"
+            placeholder="Vul je e-mailadres in"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+
+          <button
+            onClick={login}
+            className="w-full bg-black text-white p-3 rounded font-semibold"
+          >
+            Stuur login-link
+          </button>
+
+          {message && <p className="mt-4 text-center">{message}</p>}
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen flex items-center justify-center bg-gray-100 p-6">
       <div className="bg-white p-8 rounded-2xl shadow-md max-w-md w-full">
+        <div className="flex justify-between mb-6">
+          <p className="text-sm text-gray-500">{userEmail}</p>
+          <button onClick={logout} className="text-sm underline">
+            Uitloggen
+          </button>
+        </div>
+
         <h1 className="text-3xl font-bold mb-6 text-center">
           Galgje woordkiezer
         </h1>
 
         <label className="block mb-2 font-semibold">Moeilijkheid</label>
         <select
-          className="w-full border p-3 rounded mb-4"
+          className="w-full border p-3 rounded mb-6"
           value={difficulty}
           onChange={(e) => setDifficulty(e.target.value)}
         >
           <option value="makkelijk">Makkelijk</option>
           <option value="gemiddeld">Gemiddeld</option>
           <option value="moeilijk">Moeilijk</option>
-        </select>
-
-        <label className="block mb-2 font-semibold">Aantal letters</label>
-        <select
-          className="w-full border p-3 rounded mb-6"
-          value={length}
-          onChange={(e) => setLength(e.target.value)}
-        >
-          <option value="alle">Alle lengtes</option>
-          <option value="3">3 letters</option>
-          <option value="4">4 letters</option>
-          <option value="5">5 letters</option>
-          <option value="6">6 letters</option>
-          <option value="7">7 letters</option>
-          <option value="8">8 letters</option>
-          <option value="9">9 letters</option>
-          <option value="10">10 letters</option>
-          <option value="11">11 letters</option>
-          <option value="12">12 letters</option>
         </select>
 
         <button
